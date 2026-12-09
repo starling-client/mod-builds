@@ -1,0 +1,4 @@
+name = "mitsuk3-foldcraft-host"
+main = "forge-host.js"
+compatibility_date = "2025-06-01"
+workers_dev = true

@@ -42,7 +42,7 @@ import store  # noqa: E402
 # What an unpacked .hmod may be at most, and how many files (a zip bomb stops here). The file count is the
 # game's own limit for a package's content (sunrise-mod-package content.rs MAX_FILES): Macaw's mods and others
 # with a model per block passed 4000 (2026-11-27).
-UNPACKED = 64 << 20
+UNPACKED = 512 << 20
 FILES = 65_536
 # A mod's build, at most.
 SECONDS = int(os.environ.get("MOD_LIB_SECONDS", "600"))

@@ -11,7 +11,10 @@
 # A fork's own service names its repository here (README.md, "Your own build service"):
 # [vars]
 # REPO = "you/mod-builds"
-name = "starling-compile"
+name = "mitsuk3-starling-compile"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
+
+[vars]
+REPO = "Mitsuk3/mod-builds"
