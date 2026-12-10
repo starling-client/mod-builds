@@ -418,7 +418,8 @@ def plan(catalog, build, abis, have, game=None, rebuild=()):
     sha256 and size, its job."""
     revoked = {(r.get("id"), r.get("sha256")) for r in catalog.get("revoked", []) if isinstance(r, dict)}
     # `rebuild`: mods built again although the index holds them (a port fixed after they were built).
-    held = {row["job"] for row in (have or {}).get("mods", []) if row.get("id") not in rebuild}
+    built = {row["job"] for row in (have or {}).get("mods", []) if row.get("id") not in rebuild}
+    held = set(built)
     held |= {row["job"] for row in (have or {}).get("failed", [])
              if row.get("settled") and not NOW_TAKEN.search(str(row.get("error", "")))
              # A port made or changed since the failure: built again with it.
@@ -429,8 +430,11 @@ def plan(catalog, build, abis, have, game=None, rebuild=()):
             continue
         if (project["id"], None) in revoked:
             continue
-        versions = project.get("versions", [])
-        for version in versions if project["kind"] == "native-mod" else versions[:1]:
+        # The newest version that can be built, alone: a store holds 1000 files, and with every version of every
+        # mod clean.py pruned the older ones (mods_prunable keeps the newest) and the next catalog built them again
+        # (0.9.2's store: 144 of its 370 libraries were older versions, full on 2026-12-10). An older version a
+        # phone has is built when it asks.
+        for version in project.get("versions", []):
             file = version.get("file") or {}
             source = str(file.get("sha256", ""))
             if not SHA256.fullmatch(source) or (project["id"], source) in revoked:
@@ -448,6 +452,10 @@ def plan(catalog, build, abis, have, game=None, rebuild=()):
                 seen.add(job)
                 planned.append({"id": project["id"], "version": str(version.get("version", "")), "url": file["url"],
                                 "sha256": source, "size": int(file["size"]), "abi": abi, "job": job})
+            # Built or to be built: the older versions wait for a phone. Failed for good: the one before it.
+            if project["kind"] != "native-mod" or any(job_of(source, abi) in built or job_of(source, abi) in seen
+                                                      for abi in abis):
+                break
     return planned
 
 

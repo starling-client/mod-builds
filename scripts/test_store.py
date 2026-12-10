@@ -302,6 +302,21 @@ class Plan(unittest.TestCase):
         "revoked": [{"id": "gone", "reason": "taken down"}, {"id": "badfile", "sha256": "e" * 64}],
     }
 
+    def test_only_the_newest_version_is_built_and_the_one_before_when_it_failed_for_good(self):
+        # 0.9.2's store held 144 older versions among 370 libraries, which clean.py pruned and the next catalog built
+        # again; it filled up (2026-12-10).
+        catalog = {"projects": [{"id": "tweaks", "kind": "native-mod", "versions": [
+            {"version": "0.2.0", "file": {"url": "https://x/2.hmod", "size": 9, "sha256": "2" * 64}},
+            {"version": "0.1.5", "file": {"url": "https://x/15.hmod", "size": 9, "sha256": "1" * 64}},
+            {"version": "0.1.0", "file": {"url": "https://x/10.hmod", "size": 9, "sha256": "0" * 64}},
+        ]}]}
+        job = lambda digit: store.job_of(digit * 64, "arm64-v8a")
+        versions = lambda have: [p["version"] for p in store.plan(catalog, BUILD, ["arm64-v8a"], have)]
+        self.assertEqual(versions(None), ["0.2.0"])
+        self.assertEqual(versions({"mods": [{"job": job("2")}], "failed": []}), [])
+        failed = {"job": job("2"), "settled": True, "error": "error[E0034]"}
+        self.assertEqual(versions({"mods": [], "failed": [failed]}), ["0.1.5"])
+        self.assertEqual(versions({"mods": [{"job": job("1")}], "failed": [failed]}), [])
     def test_the_catalogs_native_mods_for_this_game_not_revoked_nor_built(self):
         planned = store.plan(self.catalog, BUILD, ["arm64-v8a"], None, "26.3")
         self.assertEqual([(p["id"], p["version"], p["job"]) for p in planned],

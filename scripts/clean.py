@@ -74,6 +74,30 @@ def mods_prunable(listed, index):
     return [by_name[name] for name in gone if name in by_name]
 
 
+def answers_prunable(listed, index, now):
+    """The answer files of a mods-<build> release its index holds, older than ANSWER_HOURS: a library's
+    `<job>.json` (its index row stays while `<job>.so` is there) and a failure for good's `<job>.failed.json` (the
+    index keeps those always, store.index). A phone reads the index first and waits for an answer only for a job it
+    lacked, a few minutes after asking. Kept, the answers were most of a store: the 0.9.2 one held 369 of them and
+    260 failures beside 370 libraries, and every catalog after it failed to publish (2026-12-10)."""
+    by_name = {a["name"]: a for a in listed}
+    old = now - ANSWER_HOURS * 3600
+
+    def aged(name):
+        a = by_name.get(name)
+        return a and calendar.timegm(time.strptime(a["created_at"], "%Y-%m-%dT%H:%M:%SZ")) < old
+
+    gone = [f"{row.get('job')}.json" for row in index.get("mods", [])
+            if f"{row.get('job')}.so" in by_name and aged(f"{row.get('job')}.json")]
+    gone += [f"{row.get('job')}.failed.json" for row in index.get("failed", [])
+             if row.get("settled") and aged(f"{row.get('job')}.failed.json")]
+    return [by_name[name] for name in gone]
+
+
+# How long an answer the index holds stays beside it: past a phone's wait for a build it asked for.
+ANSWER_HOURS = 6
+
+
 def unindexed_prunable(listed, read):
     """The assets of a mods-<build> release with no index that can go: its failures that may pass another time, read
     from their answers, and when every failure is for good and the release is full, its oldest failure, so the index
@@ -107,9 +131,10 @@ def delete(asset):
                    check=True)
 
 
-def prune_mods(tag):
-    """mods-<build> release `tag`, pruned when near the limit (mods_prunable), its index written again; and written
-    again too when it lists a library that is gone (a clean stopped before the index, as the job's timeout did)."""
+def prune_mods(tag, now=None):
+    """mods-<build> release `tag`: the answers its index holds (answers_prunable), and when near the limit more
+    (mods_prunable), its index written again; and written again too when it lists a library that is gone (a clean
+    stopped before the index, as the job's timeout did)."""
     sys.path.insert(0, str(pathlib.Path(__file__).parent))
     import store
     listed = assets(tag)
@@ -117,12 +142,14 @@ def prune_mods(tag):
     index = (store.fetch_json(store.download_url(tag, store.INDEX)) or {}) if store.INDEX in names else {}
     missing = [row for row in index.get("mods", []) if isinstance(row, dict) and row.get("file") not in names]
     unindexed = bool(listed) and store.INDEX not in names
-    if len(listed) < MODS_PRUNE_AT:
-        gone = []
-    elif unindexed:
-        gone = unindexed_prunable(listed, lambda name: store.fetch_json(store.download_url(tag, name)))
+    if unindexed:
+        gone = [] if len(listed) < MODS_PRUNE_AT else \
+            unindexed_prunable(listed, lambda name: store.fetch_json(store.download_url(tag, name)))
     else:
-        gone = mods_prunable(listed, index)
+        gone = answers_prunable(listed, index, time.time() if now is None else now)
+        if len(listed) - len(gone) >= MODS_PRUNE_AT:
+            names = {a["name"] for a in gone}
+            gone += [a for a in mods_prunable(listed, index) if a["name"] not in names]
     deleted = 0
     try:
         for asset in gone:

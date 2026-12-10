@@ -210,7 +210,8 @@ async function modBuild(request, url, env, ctx) {
   const job = await modJobOf(body, abi);
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
-  if (await there(tag, `${job}.json`)) return answer(200, told);
+  // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
+  if ((await there(tag, `${job}.json`)) || (await there(tag, `${job}.so`))) return answer(200, told);
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);
@@ -247,7 +248,8 @@ async function modSetBuild(request, url, env, ctx) {
   if (!known?.abis?.[abi]) return answer(400, { error: NO_SUCH_BUILD });
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
-  if (await there(tag, `${job}.json`)) return answer(200, told);
+  // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
+  if ((await there(tag, `${job}.json`)) || (await there(tag, `${job}.so`))) return answer(200, told);
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);

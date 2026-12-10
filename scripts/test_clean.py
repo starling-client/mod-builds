@@ -32,6 +32,17 @@ class Stale(unittest.TestCase):
         self.assertEqual(gone, ["a.arm64-v8a.json", "a.arm64-v8a.so", "c.arm64-v8a.failed.json",
                                 "e.arm64-v8a.failed.json"])
 
+    def test_the_answers_the_index_holds_go_after_six_hours(self):
+        # 0.9.2's store: 369 answers and 260 failures beside 370 libraries, full (2026-12-10).
+        listed = [asset("a.arm64-v8a.so", 1, self.now), asset("a.arm64-v8a.json", 1, self.now),
+                  asset("b.arm64-v8a.so", 0.1, self.now), asset("b.arm64-v8a.json", 0.1, self.now),
+                  asset("c.arm64-v8a.failed.json", 1, self.now), asset("d.arm64-v8a.failed.json", 1, self.now),
+                  asset("e.arm64-v8a.json", 1, self.now), asset("index.json", 0, self.now)]
+        index = {"mods": [{"job": "a.arm64-v8a"}, {"job": "b.arm64-v8a"}, {"job": "e.arm64-v8a"}],
+                 "failed": [{"job": "c.arm64-v8a", "settled": True}, {"job": "d.arm64-v8a", "settled": False}]}
+        gone = sorted(a["name"] for a in clean.answers_prunable(listed, index, self.now))
+        # b's is a few hours old (a phone may wait for it), d may pass another time, e has no library.
+        self.assertEqual(gone, ["a.arm64-v8a.json", "c.arm64-v8a.failed.json"])
     def test_old_builds_go_and_new_ones_stay(self):
         listed = [asset("new.so", 1, self.now), asset("old.so", 15, self.now)]
         self.assertEqual([a["name"] for a in clean.stale(listed, 14, 900, self.now)], ["old.so"])
