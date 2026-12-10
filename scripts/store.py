@@ -230,10 +230,14 @@ def make_room(tag, needed):
 ROOM_MINUTES = 30
 
 
-def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0):
+def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0, into_index=None):
     """Puts the answer of every job in `result` up in mods-<build>, the library before its answer, and
     lets the sealed request go (one asked mod: `ask`, from the Compile service). The jobs are the
-    `*.status.json` in `result`, and for an asked mod JOB even when its build left nothing."""
+    `*.status.json` in `result`, and for an asked mod JOB even when its build left nothing.
+
+    A catalog's jobs (`into_index`, called with their index rows) have no phone waiting on an answer: their
+    libraries go up, and their answers and failures for good go straight into the index, no file each. Hundreds of
+    answer files from one catalog filled the 0.9.1 store before any could be pruned (2026-12-10)."""
     if not BUILD.fullmatch(build) or (ask is not None and not re.fullmatch(r"[0-9a-f]{32}", ask)):
         sys.exit(f"Not a request: {build} {ask}")
     jobs = sorted({p.name[: -len(".status.json")] for p in result.glob("*.status.json")} if result.is_dir() else set())
@@ -246,9 +250,11 @@ def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0):
     tag = mods_tag(build)
     ensure_release(gh, tag, f"Mods for {build[:12]}")
     if room and jobs:
-        room(tag, len(jobs) if shards else 2 * len(jobs))
+        files = 0 if shards else 1
+        room(tag, files * len(jobs) if into_index else (files + 1) * len(jobs))
     out.mkdir(parents=True, exist_ok=True)
     told = []
+    rows = []
     for job in jobs:
         state, status, library = answer(result, job, built)
         if state == "done":
@@ -259,16 +265,45 @@ def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0):
                 ensure_release(gh, home, f"Mod libraries for {build[:12]}")
                 status = {**status, "release": home}
             gh("release", "upload", home, str(so), "--clobber")
-            (out / f"{job}.json").write_text(json.dumps(status))
-            gh("release", "upload", tag, str(out / f"{job}.json"), "--clobber")
+            if into_index:
+                rows.append(entry(status, job, 0))
+            else:
+                (out / f"{job}.json").write_text(json.dumps(status))
+                gh("release", "upload", tag, str(out / f"{job}.json"), "--clobber")
             gh("release", "delete-asset", tag, f"{job}.failed.json", "-y", check=False)
+        elif into_index and status.get("settled"):
+            rows.append(entry(status, job, 0))
         else:
             (out / f"{job}.failed.json").write_text(json.dumps(status))
             gh("release", "upload", tag, str(out / f"{job}.failed.json"), "--clobber")
         told.append({k: v for k, v in status.items() if k in ("id", "version", "state", "error")})
+    if into_index and any(rows):
+        into_index([row for row in rows if row])
     if ask:
         gh("release", "delete-asset", "requests", f"{ask}.bin", "-y", check=False)
     print(json.dumps(told))
+
+
+def with_rows(previous, build, rows):
+    """Index `previous` with `rows` in, each job's row replacing the one before (a library done replaces its failure).
+    store.index carries them on while the library is there (done) or always (a failure for good)."""
+    jobs = {row["job"] for row in rows}
+    made = {"schema": SCHEMA, "build": build, "mods": [], "failed": [], **(previous or {})}
+    made["mods"] = [r for r in made["mods"] if r.get("job") not in jobs] + [r for r in rows if r["state"] == "done"]
+    made["failed"] = [r for r in made["failed"] if r.get("job") not in jobs] + [r for r in rows if r["state"] == "failed"]
+    return made
+
+
+def rows_into_index(build, gh, out):
+    """`into_index` for a catalog's publish: mods-<build>/index.json with the rows in, put up again."""
+    def put(rows):
+        tag = mods_tag(build)
+        made = with_rows(fetch_json(download_url(tag, INDEX)), build, rows)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / INDEX).write_text(json.dumps(made, indent=1))
+        gh("release", "upload", tag, str(out / INDEX), "--clobber")
+        print(f"{tag}: {len(rows)} rows put in the index", flush=True)
+    return put
 
 
 # ---- the index of one build -----------------------------------------------------------------------
@@ -562,9 +597,12 @@ def main(argv):
         sys.exit(f"Not a build: {build!r}")
     if command == "publish":
         ask = os.environ.get("ASK") or None
+        # The catalog's run asks for no one (no ASK, no JOB).
+        catalog = not ask and not os.environ.get("JOB")
         publish(pathlib.Path(argv[2]), build, run_gh, pathlib.Path("answer"), ask,
                 os.environ.get("BUILT", "success") == "success", make_room,
-                int((build_row(build) or {}).get("shards") or 0))
+                int((build_row(build) or {}).get("shards") or 0),
+                rows_into_index(build, run_gh, pathlib.Path("answer")) if catalog else None)
     elif command == "index":
         write_index(build, run_gh, pathlib.Path("answer"))
     elif command == "plan":

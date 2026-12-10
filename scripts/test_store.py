@@ -221,6 +221,25 @@ class Publish(unittest.TestCase):
         self.assertEqual(store.entry(status, job, 7)["release"], home)
         self.assertNotIn("release", store.entry({**status, "release": "elsewhere"}, job, 7))
 
+    def test_a_catalogs_answers_go_into_the_index_not_up_as_files(self):
+        # Hundreds of answer files from one catalog filled the 0.9.1 store (2026-12-10).
+        builds = Builds()
+        builds.setUp()
+        _, job = builds.build(MOD)
+        put = []
+        store.publish(builds.result, BUILD, self.gh, self.dir / "answer", into_index=put.extend)
+        uploads = [pathlib.Path(a[3]).name for a, _ in self.calls if a[:2] == ("release", "upload")]
+        self.assertEqual(uploads, [f"{job}.so"])
+        self.assertEqual([(r["job"], r["state"]) for r in put], [(job, "done")])
+        failed = {"state": "failed", "job": "f" * 32 + ".arm64-v8a", "id": "x", "error": "no", "settled": True}
+        made = store.with_rows({"mods": [], "failed": [{**failed, "job": job}]}, BUILD, put + [failed])
+        self.assertEqual([r["job"] for r in made["mods"]], [job])
+        self.assertEqual([r["job"] for r in made["failed"]], [failed["job"]])
+        # The index after keeps them: the library is there, the failure is for good.
+        listed = [{"name": f"{job}.so", "id": 1}]
+        again = store.index(BUILD, listed, lambda name: None, made)
+        self.assertEqual(([r["job"] for r in again["mods"]], [r["job"] for r in again["failed"] if r["job"] == failed["job"]]),
+                         ([job], [failed["job"]]))
     def test_a_build_that_never_ended_may_be_asked_again(self):
         job = store.job_of("a" * 64, "arm64-v8a")
         import os
