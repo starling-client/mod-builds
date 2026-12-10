@@ -5,6 +5,9 @@
 #
 #   hotfix/7a34d592d5da.../tools/android_native_sdk.py: Preview 8 gave the patch tool the APK's features without the
 #   ones they turn on (client, friends), so every client mixin failed (Starling 3686f8853b3, 2026-12-07).
+#   hotfix/4dd63858a1eb.../ and hotfix/8eb271b31629.../tools/android_native_sdk.py: 0.9.2's and 0.9.1's tool gave a mod
+#   with its own bridge to the old API (Sunrise Tweaks 0.2.0's compat.rs) starling_compat's traits of the same
+#   methods, and every call was ambiguous (Starling 8c9a5f38c58, 2026-12-10).
 set -euo pipefail
 
 fix="$(dirname "$0")/../hotfix/${BUILD:?}"
