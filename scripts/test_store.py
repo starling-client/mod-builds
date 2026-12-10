@@ -218,6 +218,33 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class Room(unittest.TestCase):
+    def test_a_full_release_loses_its_oldest_held_answers_before_a_publish(self):
+        # The 0.9.1 catalog filled its store with hundreds of answers in one run (2026-12-10).
+        import time
+        from unittest import mock
+        import clean
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200))
+        new = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+        listed = [{"name": "index.json", "id": 0, "created_at": old}]
+        listed += [{"name": f"{i:032x}.arm64-v8a.so", "id": 1, "created_at": old} for i in range(495)]
+        listed += [{"name": f"{i:032x}.arm64-v8a.json", "id": 2, "created_at": old if i < 300 else new} for i in range(495)]
+        index = {"mods": [{"id": f"m{i}", "job": f"{i:032x}.arm64-v8a"} for i in range(495)], "failed": []}
+        gone = []
+        with mock.patch.object(clean, "assets", return_value=listed), \
+                mock.patch.object(clean, "delete", side_effect=gone.append), \
+                mock.patch.object(store, "fetch_json", return_value=index), \
+                mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}):
+            store.make_room("mods-x", 40)
+        # 991 there, 40 coming, 990 at most: 41 go, answers only, the ones a phone may wait on kept.
+        self.assertEqual(len(gone), 41)
+        self.assertTrue(all(a["name"].endswith(".json") and int(a["name"][:32], 16) < 300 for a in gone))
+        gone.clear()
+        with mock.patch.object(clean, "assets", return_value=listed[:900]), \
+                mock.patch.object(clean, "delete", side_effect=gone.append):
+            store.make_room("mods-x", 40)
+        self.assertEqual(gone, [])
+
 class Index(unittest.TestCase):
     def status(self, mod, version, abi="arm64-v8a", state="done"):
         source = hashlib.sha256(f"{mod} {version}".encode()).hexdigest()

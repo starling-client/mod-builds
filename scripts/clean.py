@@ -74,14 +74,14 @@ def mods_prunable(listed, index):
     return [by_name[name] for name in gone if name in by_name]
 
 
-def answers_prunable(listed, index, now):
+def answers_prunable(listed, index, now, hours=None):
     """The answer files of a mods-<build> release its index holds, older than ANSWER_HOURS: a library's
     `<job>.json` (its index row stays while `<job>.so` is there) and a failure for good's `<job>.failed.json` (the
     index keeps those always, store.index). A phone reads the index first and waits for an answer only for a job it
     lacked, a few minutes after asking. Kept, the answers were most of a store: the 0.9.2 one held 369 of them and
     260 failures beside 370 libraries, and every catalog after it failed to publish (2026-12-10)."""
     by_name = {a["name"]: a for a in listed}
-    old = now - ANSWER_HOURS * 3600
+    old = now - (ANSWER_HOURS if hours is None else hours) * 3600
 
     def aged(name):
         a = by_name.get(name)

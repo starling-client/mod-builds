@@ -186,7 +186,34 @@ def ensure_release(gh, tag, title):
         gh("release", "create", tag, "--prerelease", "--title", title, "--notes", "", check=False)
 
 
-def publish(result, build, gh, out, ask=None, built=True):
+def make_room(tag, needed):
+    """Room in mods-<build> release `tag` for `needed` more assets: its oldest answers the index holds past
+    ROOM_MINUTES (a phone waits on its own job a few minutes), then the older versions clean.py prunes near the
+    limit. A catalog puts hundreds of answers up in one run, which filled the 0.9.1 store before the hourly clean
+    came (2026-12-10)."""
+    import clean
+    listed = clean.assets(tag)
+    over = len(listed) + needed - (clean.RELEASE_HOLDS - 10)
+    if over <= 0:
+        return
+    index = fetch_json(download_url(tag, INDEX)) or {} if any(a["name"] == INDEX for a in listed) else {}
+    gone, names = [], set()
+    for a in clean.answers_prunable(listed, index, time.time(), ROOM_MINUTES / 60) + clean.mods_prunable(listed, index):
+        if a["name"] not in names:
+            names.add(a["name"])
+            gone.append(a)
+    gone = gone[:over]
+    clean.left = len(gone)
+    for a in gone:
+        clean.delete(a)
+    print(f"{tag}: {len(listed)} assets, {len(gone)} deleted to make room for {needed}", flush=True)
+
+
+# How old an answer the index holds may be to go when a publish needs the room.
+ROOM_MINUTES = 30
+
+
+def publish(result, build, gh, out, ask=None, built=True, room=None):
     """Puts the answer of every job in `result` up in mods-<build>, the library before its answer, and
     lets the sealed request go (one asked mod: `ask`, from the Compile service). The jobs are the
     `*.status.json` in `result`, and for an asked mod JOB even when its build left nothing."""
@@ -201,6 +228,8 @@ def publish(result, build, gh, out, ask=None, built=True):
     jobs = [job for job in jobs if JOB.fullmatch(job)]
     tag = mods_tag(build)
     ensure_release(gh, tag, f"Mods for {build[:12]}")
+    if room and jobs:
+        room(tag, 2 * len(jobs))
     out.mkdir(parents=True, exist_ok=True)
     told = []
     for job in jobs:
@@ -500,7 +529,7 @@ def main(argv):
     if command == "publish":
         ask = os.environ.get("ASK") or None
         publish(pathlib.Path(argv[2]), build, run_gh, pathlib.Path("answer"), ask,
-                os.environ.get("BUILT", "success") == "success")
+                os.environ.get("BUILT", "success") == "success", make_room)
     elif command == "index":
         write_index(build, run_gh, pathlib.Path("answer"))
     elif command == "plan":
