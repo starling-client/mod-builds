@@ -32,6 +32,7 @@ class GitHub {
   modRuns = [];
   dispatched = [];
   modDispatched = [];
+  cleanDispatched = [];
   deleted = [];
   calls = 0;
   async fetch(input, init = {}) {
@@ -90,6 +91,7 @@ class GitHub {
     for (const [workflow, dispatched, runs] of [
       ["build.yml", this.dispatched, this.runs],
       ["mod.yml", this.modDispatched, this.modRuns],
+      ["clean.yml", this.cleanDispatched, []],
     ]) {
       if (method === "POST" && path === `/actions/workflows/${workflow}/dispatches`) {
         dispatched.push(JSON.parse(init.body));
@@ -610,4 +612,9 @@ test("a set job is the SHA-256 of its packages' SHA-256s, sorted, whatever their
   assert.equal(await modSetJobOf(frame(a), "arm64-v8a"), null);
   assert.equal(await modSetJobOf(frame(a, a), "arm64-v8a"), null);
   assert.equal(await modSetJobOf(frame(a, b).subarray(0, 10), "arm64-v8a"), null);
+});
+
+test("the hourly trigger starts the cleaner on main", async () => {
+  await worker.scheduled({ cron: "47 * * * *" }, env, ctx);
+  assert.deepEqual(github.cleanDispatched, [{ ref: "main" }]);
 });

@@ -44,6 +44,7 @@ const UPLOADS = "https://uploads.github.com";
 const downloads = () => `https://github.com/${REPO}/releases/download`;
 const WORKFLOW = "build.yml";
 const MOD_WORKFLOW = "mod.yml";
+const CLEAN_WORKFLOW = "clean.yml";
 const REQUESTS = "requests";
 const RESULTS = "results";
 // The store's own release: builds.json, every game build the store serves (scripts/store.py).
@@ -87,6 +88,12 @@ const EVERYONES_LIMIT = "The build service has done all it can today. Try again 
 const UNAVAILABLE = "The build service can't reach GitHub right now. Try again later.";
 
 export default {
+  // The cleaner (clean.yml) every hour from here: GitHub's own schedule went 6 hours without a run on
+  // 2026-12-10 while the 0.9.2 store filled, and every new Compile of 0.9.2 failed to publish.
+  async scheduled(event, env, ctx) {
+    REPO = repoOf(env);
+    await github(env, "POST", `/actions/workflows/${CLEAN_WORKFLOW}/dispatches`, { ref: "main" });
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);

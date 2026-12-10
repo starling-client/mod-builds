@@ -15,3 +15,7 @@ name = "starling-compile"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
+
+# clean.yml every hour (src/index.js `scheduled`): GitHub's own schedule skips hours.
+[triggers]
+crons = ["47 * * * *"]

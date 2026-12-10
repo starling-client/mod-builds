@@ -82,7 +82,7 @@ class Main(unittest.TestCase):
         self.assertEqual(stop.exception.code, "Not cleaned: mods-a")
 
     def test_the_index_is_written_again_when_a_deletion_fails_halfway(self):
-        listed = [{"name": f"{i}.so", "id": i} for i in range(clean.MODS_PRUNE_AT)]
+        listed = [{"name": f"{i}.so", "id": i} for i in range(clean.MODS_PRUNE_AT)] + [{"name": "index.json", "id": -1}]
         gone = listed[:3]
         calls = []
 
@@ -143,6 +143,45 @@ class Main(unittest.TestCase):
                 mock.patch("store.write_index") as write:
             clean.prune_mods("mods-" + "c" * 40)
         write.assert_not_called()
+
+    def test_a_full_release_with_no_index_drops_retryable_failures_and_gets_one(self):
+        # 2026-12-10: the 0.9.2 store filled before the catalog wrote its index, and nothing was pruned.
+        libraries = [{"name": f"{i}.arm64-v8a.so", "id": i} for i in range(clean.RELEASE_HOLDS - 3)]
+        failures = [{"name": f"f{i}.arm64-v8a.failed.json", "id": 2000 + i, "created_at": f"2026-12-10T1{i}:00:00Z"}
+                    for i in range(3)]
+        answers = {"f0.arm64-v8a.failed.json": {"settled": True}, "f1.arm64-v8a.failed.json": {"settled": False},
+                   "f2.arm64-v8a.failed.json": {}}
+        deleted = []
+        with mock.patch.object(clean, "assets", return_value=libraries + failures), \
+                mock.patch.object(clean, "delete", side_effect=lambda a: deleted.append(a["id"])), \
+                mock.patch("store.download_url", side_effect=lambda tag, name: name), \
+                mock.patch("store.fetch_json", side_effect=lambda name: answers.get(name)), \
+                mock.patch("store.write_index") as write:
+            clean.prune_mods("mods-" + "d" * 40)
+        self.assertEqual(deleted, [2001, 2002])
+        self.assertEqual(write.call_args.args[0], "d" * 40)
+
+    def test_a_full_release_with_no_index_and_only_settled_failures_makes_room_for_one(self):
+        libraries = [{"name": f"{i}.arm64-v8a.so", "id": i} for i in range(clean.RELEASE_HOLDS - 2)]
+        failures = [{"name": "new.arm64-v8a.failed.json", "id": 2001, "created_at": "2026-12-10T19:00:00Z"},
+                    {"name": "old.arm64-v8a.failed.json", "id": 2000, "created_at": "2026-12-10T18:00:00Z"}]
+        deleted = []
+        with mock.patch.object(clean, "assets", return_value=libraries + failures), \
+                mock.patch.object(clean, "delete", side_effect=lambda a: deleted.append(a["id"])), \
+                mock.patch("store.fetch_json", return_value={"settled": True}), \
+                mock.patch("store.write_index") as write:
+            clean.prune_mods("mods-" + "e" * 40)
+        self.assertEqual(deleted, [2000])
+        write.assert_called_once()
+
+    def test_a_small_release_with_no_index_gets_one(self):
+        listed = [{"name": "a.arm64-v8a.so", "id": 2}, {"name": "a.arm64-v8a.json", "id": 3}]
+        with mock.patch.object(clean, "assets", return_value=listed), \
+                mock.patch.object(clean, "delete") as delete, \
+                mock.patch("store.write_index") as write:
+            clean.prune_mods("mods-" + "f" * 40)
+        delete.assert_not_called()
+        self.assertEqual(write.call_args.args[0], "f" * 40)
 
 
 if __name__ == "__main__":

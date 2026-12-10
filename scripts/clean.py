@@ -74,6 +74,22 @@ def mods_prunable(listed, index):
     return [by_name[name] for name in gone if name in by_name]
 
 
+def unindexed_prunable(listed, read):
+    """The assets of a mods-<build> release with no index that can go: its failures that may pass another time, read
+    from their answers, and when every failure is for good and the release is full, its oldest failure, so the index
+    has a place. The index is written by the catalog at its end, and the 0.9.2 store filled before it (2026-12-10):
+    with no index nothing was pruned and every new Compile of 0.9.2 failed to publish."""
+    failed = sorted((a for a in listed if a["name"].endswith(".failed.json")), key=lambda a: a.get("created_at", ""))
+    gone = [a for a in failed if not (read(a["name"]) or {}).get("settled")]
+    if not gone and len(listed) >= RELEASE_HOLDS and failed:
+        gone = failed[:1]
+    return gone
+
+
+# The assets a GitHub release holds at most.
+RELEASE_HOLDS = 1000
+
+
 def release_tags():
     """Every release's tag, from `gh release list` (GraphQL, the tags alone). The REST list of releases carries every
     asset of each one, up to 1000 apiece, and from 2026-11-23 on it answered 502: nothing was pruned, and the 0.9.0
@@ -100,7 +116,13 @@ def prune_mods(tag):
     names = {a["name"] for a in listed}
     index = (store.fetch_json(store.download_url(tag, store.INDEX)) or {}) if store.INDEX in names else {}
     missing = [row for row in index.get("mods", []) if isinstance(row, dict) and row.get("file") not in names]
-    gone = mods_prunable(listed, index) if len(listed) >= MODS_PRUNE_AT else []
+    unindexed = bool(listed) and store.INDEX not in names
+    if len(listed) < MODS_PRUNE_AT:
+        gone = []
+    elif unindexed:
+        gone = unindexed_prunable(listed, lambda name: store.fetch_json(store.download_url(tag, name)))
+    else:
+        gone = mods_prunable(listed, index)
     deleted = 0
     try:
         for asset in gone:
@@ -110,7 +132,8 @@ def prune_mods(tag):
         if gone or missing:
             print(f"{tag}: {len(listed)} assets, {deleted} deleted, {len(missing)} gone from the index", flush=True)
         # Even when a deletion failed: the index no longer lists a library that is gone.
-        if deleted or missing:
+        # A release with no index gets one once it has a place: the next run prunes it as any other.
+        if deleted or missing or (unindexed and len(listed) - deleted < RELEASE_HOLDS):
             store.write_index(tag.removeprefix("mods-"), store.run_gh, pathlib.Path("answer"))
 
 
