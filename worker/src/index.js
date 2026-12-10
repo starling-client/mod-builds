@@ -211,7 +211,9 @@ async function modBuild(request, url, env, ctx) {
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
   // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
-  if ((await there(tag, `${job}.json`)) || (await there(tag, `${job}.so`))) return answer(200, told);
+  if ((await there(tag, `${job}.json`)) || (await there(libTag(build, job, known.shards), `${job}.so`))) {
+    return answer(200, told);
+  }
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);
@@ -249,7 +251,9 @@ async function modSetBuild(request, url, env, ctx) {
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
   // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
-  if ((await there(tag, `${job}.json`)) || (await there(tag, `${job}.so`))) return answer(200, told);
+  if ((await there(tag, `${job}.json`)) || (await there(libTag(build, job, known.shards), `${job}.so`))) {
+    return answer(200, told);
+  }
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);
@@ -319,6 +323,15 @@ async function modStatus(build, job, env, ctx) {
     return answer(200, { state, error, settled: Boolean(settled) });
   }
   return answer(404, { error: "No such job." });
+}
+
+/**
+ * The release job `job`'s library is in: mods-<build>-lib<n> for a build of `shards` (builds.json, from 2026-12-10 on:
+ * one release held its libraries and answers and filled up), else mods-<build> (scripts/store.py lib_tag).
+ */
+export function libTag(build, job, shards) {
+  const n = Number(shards) || 0;
+  return n > 0 ? `${modsTag(build)}-lib${Math.floor((parseInt(job[0], 16) * n) / 16)}` : modsTag(build);
 }
 
 /** The release of game build `build` in the store: its index.json and its mods' libraries. */

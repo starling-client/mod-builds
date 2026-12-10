@@ -80,16 +80,19 @@ class Main(unittest.TestCase):
     def test_each_store_release_is_pruned_on_its_own(self):
         tried = []
 
-        def prune(tag):
-            tried.append(tag)
+        b = "mods-" + "b" * 40
+
+        def prune(tag, shards=()):
+            tried.append((tag, shards))
             if tag == "mods-a":
                 raise subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 502")
-        with mock.patch.object(clean, "release_tags", return_value=["mods-a", "requests", "mods-b"]), \
+        # A build's library releases go with its mods-<build>, never on their own.
+        with mock.patch.object(clean, "release_tags", return_value=["mods-a", "requests", f"{b}-lib1", b, f"{b}-lib0"]), \
                 mock.patch.object(clean, "prune_mods", side_effect=prune), \
                 mock.patch.object(clean, "prune_release"):
             with self.assertRaises(SystemExit) as stop:
                 clean.main()
-        self.assertEqual(tried, ["mods-a", "mods-b"])
+        self.assertEqual(tried, [("mods-a", []), (b, [f"{b}-lib0", f"{b}-lib1"])])
         self.assertEqual(stop.exception.code, "Not cleaned: mods-a")
 
     def test_the_index_is_written_again_when_a_deletion_fails_halfway(self):

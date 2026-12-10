@@ -8,9 +8,12 @@ import json
 import os
 import sys
 import pathlib
+import re
 import subprocess
 import time
 
+# A build's library releases (store.py SHARDS), pruned with its mods-<build>.
+LIB_TAG = re.compile(r"mods-[0-9a-f]{40}-lib[0-9]")
 RESULT_DAYS = 14
 RESULTS_KEPT = 900
 LEGACY_KEPT = 600
@@ -131,23 +134,28 @@ def delete(asset):
                    check=True)
 
 
-def prune_mods(tag, now=None):
+def prune_mods(tag, now=None, shards=()):
     """mods-<build> release `tag`: the answers its index holds (answers_prunable), and when near the limit more
     (mods_prunable), its index written again; and written again too when it lists a library that is gone (a clean
-    stopped before the index, as the job's timeout did)."""
+    stopped before the index, as the job's timeout did). A build's library releases (`shards`, mods-<build>-lib<n>)
+    are pruned with it: its index holds their libraries."""
     sys.path.insert(0, str(pathlib.Path(__file__).parent))
     import store
-    listed = assets(tag)
+    own = assets(tag)
+    held = [assets(shard) for shard in shards]
+    listed = own + [a for part in held for a in part]
     names = {a["name"] for a in listed}
     index = (store.fetch_json(store.download_url(tag, store.INDEX)) or {}) if store.INDEX in names else {}
     missing = [row for row in index.get("mods", []) if isinstance(row, dict) and row.get("file") not in names]
-    unindexed = bool(listed) and store.INDEX not in names
+    unindexed = bool(own) and store.INDEX not in names
+    # Near the limit: the fullest of the releases.
+    fullest = max([len(own), *(len(part) for part in held)])
     if unindexed:
-        gone = [] if len(listed) < MODS_PRUNE_AT else \
+        gone = [] if fullest < MODS_PRUNE_AT else \
             unindexed_prunable(listed, lambda name: store.fetch_json(store.download_url(tag, name)))
     else:
         gone = answers_prunable(listed, index, time.time() if now is None else now)
-        if len(listed) - len(gone) >= MODS_PRUNE_AT:
+        if fullest - len(gone) >= MODS_PRUNE_AT:
             names = {a["name"] for a in gone}
             gone += [a for a in mods_prunable(listed, index) if a["name"] not in names]
     deleted = 0
@@ -160,7 +168,7 @@ def prune_mods(tag, now=None):
             print(f"{tag}: {len(listed)} assets, {deleted} deleted, {len(missing)} gone from the index", flush=True)
         # Even when a deletion failed: the index no longer lists a library that is gone.
         # A release with no index gets one once it has a place: the next run prunes it as any other.
-        if deleted or missing or (unindexed and len(listed) - deleted < RELEASE_HOLDS):
+        if deleted or missing or (unindexed and len(own) - deleted < RELEASE_HOLDS):
             store.write_index(tag.removeprefix("mods-"), store.run_gh, pathlib.Path("answer"))
 
 
@@ -192,9 +200,11 @@ def main():
             print(f"{name}: {e} {said.strip()}", flush=True)
 
     try:
-        for tag in attempt("releases", release_tags) or []:
-            if tag.startswith("mods-"):
-                attempt(tag, lambda tag=tag: prune_mods(tag))
+        tags = attempt("releases", release_tags) or []
+        for tag in tags:
+            if tag.startswith("mods-") and not LIB_TAG.fullmatch(tag):
+                shards = sorted(t for t in tags if t.startswith(f"{tag}-lib"))
+                attempt(tag, lambda tag=tag, shards=shards: prune_mods(tag, shards=shards))
         shards = [(f"results-{c}", RESULT_DAYS, RESULTS_KEPT) for c in "0123456789abcdef"]
         # "results" is the release before the shards: a release holds 1000 assets at most, and one
         # filled in the first evening, so builds go to results-<first hex digit of the job> now.

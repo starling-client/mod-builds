@@ -201,6 +201,26 @@ class Publish(unittest.TestCase):
         self.assertEqual(set(status), {"state", "id", "version", "source", "abi", "build", "library", "sha256", "size",
                                        "identity"})
 
+    def test_a_build_of_shards_puts_its_library_in_its_release_and_names_it(self):
+        # 0.9.1 and 0.9.2 kept libraries and answers in one release and filled it (2026-12-10).
+        builds = Builds()
+        builds.setUp()
+        _, job = builds.build(MOD)
+        import os
+        os.environ["JOB"] = job
+        try:
+            store.publish(builds.result, BUILD, self.gh, self.dir / "answer", "0" * 32, shards=store.SHARDS)
+        finally:
+            del os.environ["JOB"]
+        home = f"mods-{BUILD}-lib{int(job[0], 16) * store.SHARDS // 16}"
+        self.assertEqual(store.lib_tag(BUILD, job, store.SHARDS), home)
+        uploads = [(a[2], pathlib.Path(a[3]).name) for a, _ in self.calls if a[:2] == ("release", "upload")]
+        self.assertEqual(uploads, [(home, f"{job}.so"), (f"mods-{BUILD}", f"{job}.json")])
+        status = json.loads(next(data for args, data in self.calls if args[1] == "upload" and args[3].endswith(".json")))
+        self.assertEqual(status["release"], home)
+        self.assertEqual(store.entry(status, job, 7)["release"], home)
+        self.assertNotIn("release", store.entry({**status, "release": "elsewhere"}, job, 7))
+
     def test_a_build_that_never_ended_may_be_asked_again(self):
         job = store.job_of("a" * 64, "arm64-v8a")
         import os

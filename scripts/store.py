@@ -70,6 +70,23 @@ def mods_tag(build):
     return f"mods-{build}"
 
 
+# The releases a build registered from 2026-12-10 on keeps its libraries in, beside mods-<build> (which keeps its index
+# and its answers): a release holds 1000 assets, and the 0.9.1 and 0.9.2 stores, libraries and answers in one release,
+# filled up again and again (2026-12-10). A job's release is by its first hex digit; the game reads it from the
+# index's row or the job's answer (`release`), the Worker from builds.json (`shards`).
+SHARDS = 4
+LIB_TAG = re.compile(r"mods-[0-9a-f]{40}-lib[0-9]")
+
+
+def lib_tag(build, job, shards):
+    """The release job `job`'s library goes to: mods-<build>-lib<n>, or mods-<build> for a build of no shards."""
+    return f"{mods_tag(build)}-lib{int(job[0], 16) * shards // 16}" if shards else mods_tag(build)
+
+
+def lib_tags(build, shards):
+    return [f"{mods_tag(build)}-lib{n}" for n in range(shards)]
+
+
 def job_of(source, abi):
     """The job of a .hmod whose SHA-256 is `source`, for `abi`: the Worker's `modJobOf`."""
     return f"{source[:32]}.{abi}"
@@ -213,7 +230,7 @@ def make_room(tag, needed):
 ROOM_MINUTES = 30
 
 
-def publish(result, build, gh, out, ask=None, built=True, room=None):
+def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0):
     """Puts the answer of every job in `result` up in mods-<build>, the library before its answer, and
     lets the sealed request go (one asked mod: `ask`, from the Compile service). The jobs are the
     `*.status.json` in `result`, and for an asked mod JOB even when its build left nothing."""
@@ -229,7 +246,7 @@ def publish(result, build, gh, out, ask=None, built=True, room=None):
     tag = mods_tag(build)
     ensure_release(gh, tag, f"Mods for {build[:12]}")
     if room and jobs:
-        room(tag, 2 * len(jobs))
+        room(tag, len(jobs) if shards else 2 * len(jobs))
     out.mkdir(parents=True, exist_ok=True)
     told = []
     for job in jobs:
@@ -237,7 +254,11 @@ def publish(result, build, gh, out, ask=None, built=True, room=None):
         if state == "done":
             so = out / f"{job}.so"
             os.replace(library, so)
-            gh("release", "upload", tag, str(so), "--clobber")
+            home = lib_tag(build, job, shards)
+            if home != tag:
+                ensure_release(gh, home, f"Mod libraries for {build[:12]}")
+                status = {**status, "release": home}
+            gh("release", "upload", home, str(so), "--clobber")
             (out / f"{job}.json").write_text(json.dumps(status))
             gh("release", "upload", tag, str(out / f"{job}.json"), "--clobber")
             gh("release", "delete-asset", tag, f"{job}.failed.json", "-y", check=False)
@@ -324,8 +345,10 @@ def entry(status, job, asset):
             and isinstance(identity, str)
         ):
             return None
+        home = status.get("release")
         return {"state": "done", "job": job, **about, "file": f"{job}.so", "library": name, "sha256": sha,
-                "size": size, "identity": identity, "asset": asset}
+                "size": size, "identity": identity, "asset": asset,
+                **({"release": home} if isinstance(home, str) and LIB_TAG.fullmatch(home) else {})}
     if status.get("state") == "failed":
         return {"state": "failed", "job": job, **about, "error": str(status.get("error", ""))[:600],
                 "settled": bool(status.get("settled")), "asset": asset}
@@ -375,9 +398,20 @@ def prunable(made, listed, now=None):
     return out
 
 
+def shard_assets(build, shards):
+    """The assets of build `build`'s library releases that are there."""
+    listed = []
+    for tag in lib_tags(build, shards):
+        try:
+            listed += release_assets(tag)
+        except subprocess.CalledProcessError:
+            pass
+    return listed
+
+
 def write_index(build, gh, out):
     tag = mods_tag(build)
-    listed = release_assets(tag)
+    listed = release_assets(tag) + shard_assets(build, int((build_row(build) or {}).get("shards") or 0))
     previous = fetch_json(download_url(tag, INDEX)) if any(a["name"] == INDEX for a in listed) else None
     made = index(build, listed, lambda name: fetch_json(download_url(tag, name)), previous)
     out.mkdir(parents=True, exist_ok=True)
@@ -406,7 +440,7 @@ def register(builds, build, nightly, profile, abi, apk=None, date=None, game=Non
     rows = [b for b in (builds or {}).get("builds", []) if isinstance(b, dict) and BUILD.fullmatch(str(b.get("build")))]
     row = next((b for b in rows if b["build"] == build), None)
     if row is None:
-        row = {"build": build, "abis": {}}
+        row = {"build": build, "abis": {}, "shards": SHARDS}
         rows.append(row)
     row.update({k: v for k, v in {"nightly": nightly, "date": date or time.strftime("%Y-%m-%d", time.gmtime()),
                                   "game": game, "profile": profile}.items() if v or k not in row})
@@ -529,7 +563,8 @@ def main(argv):
     if command == "publish":
         ask = os.environ.get("ASK") or None
         publish(pathlib.Path(argv[2]), build, run_gh, pathlib.Path("answer"), ask,
-                os.environ.get("BUILT", "success") == "success", make_room)
+                os.environ.get("BUILT", "success") == "success", make_room,
+                int((build_row(build) or {}).get("shards") or 0))
     elif command == "index":
         write_index(build, run_gh, pathlib.Path("answer"))
     elif command == "plan":

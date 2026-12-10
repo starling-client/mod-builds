@@ -2,7 +2,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createDecipheriv, createHash, generateKeyPairSync, verify } from "node:crypto";
-import worker, { jobOf, seal, repoOf, modJobOf, modSetJobOf, askOf, modsTag, PER_ADDRESS, MAX_BODY } from "../src/index.js";
+import worker, { jobOf, seal, repoOf, modJobOf, modSetJobOf, askOf, modsTag, libTag, PER_ADDRESS, MAX_BODY } from "../src/index.js";
 
 const REPO = "starling-client/mod-builds";
 const COMMIT = "ac874422ed8f892505ff73d67ae486ecfee7a516";
@@ -617,4 +617,12 @@ test("a set job is the SHA-256 of its packages' SHA-256s, sorted, whatever their
 test("the hourly trigger starts the cleaner on main", async () => {
   await worker.scheduled({ cron: "47 * * * *" }, env, ctx);
   assert.deepEqual(github.cleanDispatched, [{ ref: "main" }]);
+});
+
+test("a library is in its build's shard by its job's first digit, or in mods-<build> for a build of none", () => {
+  const b = "a".repeat(40);
+  assert.equal(libTag(b, "0f.arm64-v8a", 4), `mods-${b}-lib0`);
+  assert.equal(libTag(b, "7f.arm64-v8a", 4), `mods-${b}-lib1`);
+  assert.equal(libTag(b, "ff.arm64-v8a", 4), `mods-${b}-lib3`);
+  assert.equal(libTag(b, "ff.arm64-v8a", undefined), `mods-${b}`);
 });
