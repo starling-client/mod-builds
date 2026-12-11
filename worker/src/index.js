@@ -49,6 +49,8 @@ const REQUESTS = "requests";
 const RESULTS = "results";
 // The store's own release: builds.json, every game build the store serves (scripts/store.py).
 const STORE = "store";
+// A build's index in its mods-<build> release (scripts/store.py INDEX).
+const INDEX = "index.json";
 
 // What the game sends at most (its LARGEST_REQUEST).
 export const MAX_BODY = 32 << 20;
@@ -210,10 +212,7 @@ async function modBuild(request, url, env, ctx) {
   const job = await modJobOf(body, abi);
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
-  // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
-  if ((await there(tag, `${job}.json`)) || (await there(libTag(build, job, known.shards), `${job}.so`))) {
-    return answer(200, told);
-  }
+  if (await builtAnswer(env, ctx, build, job, known.shards)) return answer(200, told);
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);
@@ -250,10 +249,7 @@ async function modSetBuild(request, url, env, ctx) {
   if (!known?.abis?.[abi]) return answer(400, { error: NO_SUCH_BUILD });
   const tag = modsTag(build);
   const told = { job, repo: REPO, tag };
-  // Built: its answer, or its library alone once clean.py pruned the answer the index holds.
-  if ((await there(tag, `${job}.json`)) || (await there(libTag(build, job, known.shards), `${job}.so`))) {
-    return answer(200, told);
-  }
+  if (await builtAnswer(env, ctx, build, job, known.shards)) return answer(200, told);
   const failure = await jsonIn(tag, `${job}.failed.json`);
   if (failure?.settled) return answer(200, told);
   const ask = await askOf(build, job);
@@ -301,7 +297,8 @@ export async function modSetJobOf(body, abi) {
  */
 async function modStatus(build, job, env, ctx) {
   const tag = modsTag(build);
-  const done = await jsonIn(tag, `${job}.json`);
+  const known = (await builds()).find((b) => b.build === build);
+  const done = await builtAnswer(env, ctx, build, job, known?.shards);
   if (done) return answer(200, done);
   const ask = await askOf(build, job);
   if (await there(REQUESTS, `${ask}.bin`)) {
@@ -322,7 +319,36 @@ async function modStatus(build, job, env, ctx) {
     const { state, error, settled } = failure;
     return answer(200, { state, error, settled: Boolean(settled) });
   }
-  return answer(404, { error: "No such job." });
+  // Nothing of it here: the game is told this one mod did not finish, and asking again builds it. A 404
+  // ended the whole Compile with "the build server lost the job", every time (2026-12-11).
+  return answer(200, { state: "failed", error: DID_NOT_FINISH, settled: false });
+}
+
+/**
+ * The answer of a v2 job built for `build`, or null when it must be built (again). A game waits for its
+ * `<job>.json` in the store and reads nothing else (Starling 0.9.2 and before), so a library whose answer the
+ * cleaner pruned (the index holds its row) has the answer put back from that row. A library with neither,
+ * as the 180 whose rows a broken index step dropped (2026-12-11), is built again: publish puts both up.
+ * Told "built" for those, the game waited for an answer that never came, and the service's 404 ended its
+ * Compile with "the build server lost the job" on every try.
+ */
+async function builtAnswer(env, ctx, build, job, shards) {
+  const tag = modsTag(build);
+  const done = await jsonIn(tag, `${job}.json`);
+  if (done) return done;
+  if (!(await there(libTag(build, job, shards), `${job}.so`))) return null;
+  const index = await jsonIn(tag, INDEX);
+  const row = Array.isArray(index?.mods) ? index.mods.find((r) => r?.job === job && r?.state === "done") : null;
+  if (!row) return null;
+  const { job: _job, file: _file, asset: _asset, ...answerOf } = row;
+  try {
+    await upload(env, ctx, tag, `${job}.json`, new TextEncoder().encode(JSON.stringify(answerOf)));
+  } catch (e) {
+    // The release full, or GitHub out of reach: built again, and its publish makes room.
+    console.log(`put back ${job}.json: ${e}`);
+    return null;
+  }
+  return answerOf;
 }
 
 /**

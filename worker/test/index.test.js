@@ -589,8 +589,34 @@ test("a v2 job long in coming: its place in line, its answer, or lost and asked 
   const done = { state: "done", sha256: "c".repeat(64), size: 9 };
   github.assets[modsTag(BUILD)].set(`${job}.json`, new TextEncoder().encode(JSON.stringify(done)));
   assert.deepEqual(await (await call("GET", `/v2/mod/${BUILD}/${job}`)).json(), done);
-  assert.equal((await call("GET", `/v2/mod/${BUILD}/${"f".repeat(32)}.arm64-v8a`)).status, 404);
+  // A job it knows nothing of did not finish, for that mod alone: a 404 ends the game's whole Compile.
+  const unknown = await call("GET", `/v2/mod/${BUILD}/${"f".repeat(32)}.arm64-v8a`);
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(await unknown.json(), { state: "failed", error: "The build on GitHub did not finish. Try again.", settled: false });
   assert.equal((await call("GET", `/v2/mod/${BUILD}/${job.replace("arm64-v8a", "mips")}`)).status, 404);
+});
+
+test("a library whose answer was pruned gets it back from the index; one with no row is built again", async () => {
+  store();
+  const job = await modJobOf(hmod, "arm64-v8a");
+  const shelf = github.assets[modsTag(BUILD)];
+  const row = { state: "done", job, id: "appleskin", source: "a".repeat(64), abi: "arm64-v8a", file: `${job}.so`, library: "libappleskin.so", sha256: "c".repeat(64), size: 9, identity: `${BUILD} appleskin`, asset: 5 };
+  shelf.set(`${job}.so`, new Uint8Array([1]));
+  shelf.set("index.json", new TextEncoder().encode(JSON.stringify({ schema: 1, build: BUILD, mods: [row], failed: [] })));
+  // Asked for: built, and its answer is in the store again, where the game waits for it.
+  assert.equal((await call("POST", `/v2/mod?build=${BUILD}&abi=arm64-v8a`, { body: hmod })).status, 200);
+  assert.equal(github.modDispatched.length, 0, "nothing built");
+  const { job: _j, file: _f, asset: _a, ...answer } = row;
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(shelf.get(`${job}.json`))), answer);
+  // Its answer pruned again, a game long waiting asks the service: the same answer, put back.
+  shelf.delete(`${job}.json`);
+  assert.deepEqual(await (await call("GET", `/v2/mod/${BUILD}/${job}`)).json(), answer);
+  assert.ok(shelf.has(`${job}.json`));
+  // A library the index lost the row of: built again, not told "built" with no answer ever coming.
+  shelf.delete(`${job}.json`);
+  shelf.set("index.json", new TextEncoder().encode(JSON.stringify({ schema: 1, build: BUILD, mods: [], failed: [] })));
+  assert.equal((await call("POST", `/v2/mod?build=${BUILD}&abi=arm64-v8a`, { body: hmod })).status, 200);
+  assert.equal(github.modDispatched.length, 1);
 });
 
 test("the v1 answer names the repository the game waits in, a fork's too", async () => {
