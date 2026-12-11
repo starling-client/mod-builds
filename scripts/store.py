@@ -213,7 +213,7 @@ def make_room(tag, needed):
     over = len(listed) + needed - (clean.RELEASE_HOLDS - 10)
     if over <= 0:
         return
-    index = fetch_json(download_url(tag, INDEX)) or {} if any(a["name"] == INDEX for a in listed) else {}
+    index = index_now(tag, listed) or {}
     gone, names = [], set()
     for a in clean.answers_prunable(listed, index, time.time(), ROOM_MINUTES / 60) + clean.mods_prunable(listed, index):
         if a["name"] not in names:
@@ -298,7 +298,7 @@ def rows_into_index(build, gh, out):
     """`into_index` for a catalog's publish: mods-<build>/index.json with the rows in, put up again."""
     def put(rows):
         tag = mods_tag(build)
-        made = with_rows(fetch_json(download_url(tag, INDEX)), build, rows)
+        made = with_rows(index_now(tag), build, rows)
         out.mkdir(parents=True, exist_ok=True)
         (out / INDEX).write_text(json.dumps(made, indent=1))
         gh("release", "upload", tag, str(out / INDEX), "--clobber")
@@ -390,6 +390,22 @@ def entry(status, job, asset):
     return None
 
 
+def index_now(tag, listed=None):
+    """mods-<build>/index.json as it is now, or None: read by its asset through the API, which an upload replaces,
+    never by the download link, whose cache served the copy from before. The catalog's index step read the index
+    its publish had just put up that way, made it again without the catalog's rows (which have no answer files) and
+    put that up: 0.9.2's store lost 180 libraries' rows and its phones built again what it had (2026-12-11)."""
+    listed = release_assets(tag) if listed is None else listed
+    asset = next((a for a in listed if a["name"] == INDEX), None)
+    if asset is None:
+        return None
+    body = subprocess.run(
+        ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repo()}/releases/assets/{asset['id']}"],
+        check=True, capture_output=True,
+    ).stdout
+    return json.loads(body)
+
+
 def release_assets(tag):
     pages = subprocess.run(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo()}/releases/tags/{tag}"],
@@ -447,7 +463,7 @@ def shard_assets(build, shards):
 def write_index(build, gh, out):
     tag = mods_tag(build)
     listed = release_assets(tag) + shard_assets(build, int((build_row(build) or {}).get("shards") or 0))
-    previous = fetch_json(download_url(tag, INDEX)) if any(a["name"] == INDEX for a in listed) else None
+    previous = index_now(tag, listed)
     made = index(build, listed, lambda name: fetch_json(download_url(tag, name)), previous)
     out.mkdir(parents=True, exist_ok=True)
     (out / INDEX).write_text(json.dumps(made, indent=1))
@@ -616,7 +632,10 @@ def main(argv):
         known = build_row(build)
         if not known:
             sys.exit(f"{build} is not in the store's {BUILDS}: run store-base.yml for it first")
-        have = fetch_json(download_url(mods_tag(build), INDEX))
+        try:
+            have = index_now(mods_tag(build))
+        except (subprocess.CalledProcessError, IndexError):
+            have = None  # no mods release yet
         rebuild = set(os.environ.get("REBUILD", "").split())
         planned = plan(catalog, build, [a for a in abis() if a in known["abis"]], have, known.get("game"), rebuild)
         pathlib.Path(argv[2]).write_text(json.dumps(planned, indent=1))

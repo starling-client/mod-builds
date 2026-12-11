@@ -272,7 +272,7 @@ class Room(unittest.TestCase):
         gone = []
         with mock.patch.object(clean, "assets", return_value=listed), \
                 mock.patch.object(clean, "delete", side_effect=gone.append), \
-                mock.patch.object(store, "fetch_json", return_value=index), \
+                mock.patch.object(store, "index_now", return_value=index), \
                 mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}):
             store.make_room("mods-x", 40)
         # 991 there, 40 coming, 990 at most: 41 go, answers only, the ones a phone may wait on kept.
@@ -283,6 +283,25 @@ class Room(unittest.TestCase):
                 mock.patch.object(clean, "delete", side_effect=gone.append):
             store.make_room("mods-x", 40)
         self.assertEqual(gone, [])
+
+class IndexNow(unittest.TestCase):
+    def test_the_index_is_read_by_its_asset_never_the_cached_download_link(self):
+        # 0.9.2's catalog read back a cached copy of the index it had just put up and lost its rows (2026-12-11).
+        from unittest import mock
+        listed = [{"name": "a.so", "id": 5}, {"name": "index.json", "id": 9}]
+        ran = []
+
+        def run(args, **kwargs):
+            ran.append(args)
+            return mock.Mock(stdout=b'{"mods": [1]}')
+        with mock.patch.object(store.subprocess, "run", side_effect=run), \
+                mock.patch.object(store, "fetch_json", side_effect=AssertionError("cached link")), \
+                mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}):
+            self.assertEqual(store.index_now("mods-x", listed), {"mods": [1]})
+            self.assertIsNone(store.index_now("mods-x", listed[:1]))
+        self.assertEqual(ran, [["gh", "api", "-H", "Accept: application/octet-stream",
+                                "repos/owner/repo/releases/assets/9"]])
+
 
 class Index(unittest.TestCase):
     def status(self, mod, version, abi="arm64-v8a", state="done"):
