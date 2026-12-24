@@ -97,6 +97,42 @@ class Verified(unittest.TestCase):
             v2.verified(signed({**INDEX, "schema": 3}), public_key())
 
 
+class VersionOrder(unittest.TestCase):
+    # The example chain of semver spec section 11, verbatim: how these eight must order.
+    CHAIN = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+             "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"]
+
+    def test_the_spec_example_orders_as_written(self):
+        self.assertEqual(sorted(reversed(self.CHAIN), key=v2._version_key), self.CHAIN)
+
+    def test_short_cores_and_build_metadata(self):
+        # SemVer 11.2-11.3: missing components count as zero; 11.4: build metadata does not order.
+        self.assertEqual(v2._version_key("1.2"), v2._version_key("1.2.0"))
+        self.assertEqual(v2._version_key("1.0.0+build.5"), v2._version_key("1.0.0"))
+        self.assertLess(v2._version_key("1.0.0-1"), v2._version_key("1.0.0-alpha"))  # numeric < alphanumeric
+        self.assertLess(v2._version_key("1.0.0-alpha"), v2._version_key("1.0.0-alpha-1"))  # ASCII lexical
+
+    def test_the_newest_release_is_not_a_prerelease(self):
+        # catalog() keeps releases newest first: a pre-release of a newer core never shadows its release.
+        projects = [{"id": "P1", "mod": "solo", "kind": "native-mod",
+                     "releases": [release(v, "e") for v in ("1.0.0", "2.0.0-beta.11", "2.0.0-beta.2", "2.0.0")]}]
+        shaped = v2.catalog({"projects": projects, "revoked": []})
+        self.assertEqual([v["version"] for v in shaped["projects"][0]["versions"]],
+                         ["2.0.0", "2.0.0-beta.11", "2.0.0-beta.2", "1.0.0"])
+
+    def test_an_unorderable_version_is_refused(self):
+        # The contract: without a SemVer order there is no "newest", so the index is rejected, not guessed at.
+        for bad in ("", None, 7, "1.x.0", "1..0", "1.0-..", "1.0.0-", "1.0.0+", "1.0.0.0", "1.0.0-alpha..1",
+                    "١.٠.٠", "1.0.0-é", "1.0.0+é", "1.0.0-alpha.²"):
+            with self.subTest(version=bad):
+                with self.assertRaisesRegex(ValueError, "not a version"):
+                    v2._version_key(bad)
+        bad_index = {"projects": [{"id": "P", "mod": "solo", "kind": "native-mod",
+                                    "releases": [release("not-a-version", "e")]}], "revoked": []}
+        with self.assertRaisesRegex(ValueError, "not a version"):
+            v2.catalog(bad_index)
+
+
 class Catalog(unittest.TestCase):
     def test_slots_newest_first_and_takedowns_by_slot(self):
         shaped = v2.catalog(INDEX)
@@ -109,10 +145,12 @@ class Catalog(unittest.TestCase):
         self.assertEqual(shaped["revoked"], [{"id": "villagefolk", "sha256": "a" * 64}])
 
     def test_the_store_plans_from_it(self):
+        # store.plan builds only each native mod's newest version (the older ones wait for a phone to ask):
+        # that is why villagefolk's 1.2.0 is absent, however it is ordered.
         import store
         planned = store.plan(v2.catalog(INDEX), "5e1f0c2d3a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9", ["arm64-v8a"], None)
         self.assertEqual(sorted((row["id"], row["version"]) for row in planned),
-                         [("tiny", "0.1.0"), ("villagefolk", "1.10.0"), ("villagefolk", "1.2.0")])
+                         [("tiny", "0.1.0"), ("villagefolk", "1.10.0")])
 
 
 if __name__ == "__main__":
