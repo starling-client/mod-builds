@@ -150,8 +150,9 @@ def catalog(index):
                 versions.append({"version": str(r.get("version", "")),
                                  "file": {"url": file.get("url"), "size": file.get("size"), "sha256": file["sha256"]}})
         projects.append({"id": p.get("mod"), "project": p.get("id"), "kind": p.get("kind"), "versions": versions})
-    revoked = [{"id": slots[r["project"]], "sha256": r.get("sha256")}
-               for r in index.get("revoked", []) if slots.get(r.get("project"))]
+    revoked = [{"id": slots[r.get("project")], "sha256": r.get("sha256")}
+               for r in index.get("revoked", [])
+               if isinstance(r, dict) and isinstance(r.get("project"), str) and slots.get(r.get("project"))]
     return {"projects": projects, "revoked": revoked}
 
 

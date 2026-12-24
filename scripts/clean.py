@@ -62,15 +62,25 @@ def mods_prunable(listed, index):
     by_name = {a["name"]: a for a in listed}
     gone = []
     for row in index.get("failed", []):
+        if not isinstance(row, dict):
+            continue
         job = row.get("job", "")
+        if not isinstance(job, str):
+            continue
         if not row.get("settled") or f"{job}.json" in by_name:
             gone.append(f"{job}.failed.json")
     newest = {}
     for row in index.get("mods", []):
-        key = (row.get("id"), row.get("job", "").partition(".")[2])
+        if not isinstance(row, dict):
+            continue
+        job = row.get("job")
+        mod_id = row.get("id")
+        if not isinstance(job, str) or not job or not isinstance(mod_id, (str, type(None))):
+            continue
+        key = (mod_id, job.partition(".")[2])
         # When it was built: its answer's time, or its library's once the answer was pruned (store.prunable).
-        made = (by_name.get(f"{row.get('job')}.json") or by_name.get(f"{row.get('job')}.so") or {}).get("created_at", "")
-        newest.setdefault(key, []).append((made, row["job"]))
+        made = (by_name.get(f"{job}.json") or by_name.get(f"{job}.so") or {}).get("created_at", "")
+        newest.setdefault(key, []).append((made, job))
     for rows in newest.values():
         for _, job in sorted(rows, reverse=True)[1:]:
             gone += [f"{job}.so", f"{job}.json"]
@@ -91,9 +101,9 @@ def answers_prunable(listed, index, now, hours=None):
         return a and calendar.timegm(time.strptime(a["created_at"], "%Y-%m-%dT%H:%M:%SZ")) < old
 
     gone = [f"{row.get('job')}.json" for row in index.get("mods", [])
-            if f"{row.get('job')}.so" in by_name and aged(f"{row.get('job')}.json")]
+            if isinstance(row, dict) and f"{row.get('job')}.so" in by_name and aged(f"{row.get('job')}.json")]
     gone += [f"{row.get('job')}.failed.json" for row in index.get("failed", [])
-             if row.get("settled") and aged(f"{row.get('job')}.failed.json")]
+             if isinstance(row, dict) and row.get("settled") and aged(f"{row.get('job')}.failed.json")]
     return [by_name[name] for name in gone]
 
 
