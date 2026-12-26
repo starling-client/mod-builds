@@ -343,7 +343,9 @@ def build_one(row, mods, source, result, build, profile):
     # The catalog's id and version until the package's manifest says them: a package refused before its manifest is
     # read is still an answer about that mod, which the index keeps (store.py about_of) and the plan asks no more.
     status = {"build": build, "source": digest, "abi": abi, "id": MIXINS if together else row.get("id"),
-              "version": row.get("version")}
+              # A set has no version until it is built (`set-<digest>`): with none its failures named no mod, no index
+              # held them, and nothing pruned them until the release was full (2026-12-26).
+              "version": "set" if together else row.get("version")}
     work = result / "work" / job
     shutil.rmtree(work, ignore_errors=True)
     out = work / "out"

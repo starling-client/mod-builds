@@ -94,6 +94,12 @@ def answers_prunable(listed, index, now, hours=None):
             if f"{row.get('job')}.so" in by_name and aged(f"{row.get('job')}.json")]
     gone += [f"{row.get('job')}.failed.json" for row in index.get("failed", [])
              if row.get("settled") and aged(f"{row.get('job')}.failed.json")]
+    # A failure whose answer names no mod is in no index (store.about_of): once a phone has read it, it goes too. A
+    # set's failures were so, and 343 of them filled the 0.9.2 store for good: every Compile of it that built then
+    # failed to publish (2026-12-26). A job whose failure is gone is built again when asked.
+    held = {row.get("job") for row in index.get("failed", [])}
+    gone += [name for name in by_name if name.endswith(".failed.json")
+             and name[: -len(".failed.json")] not in held and aged(name)]
     return [by_name[name] for name in gone]
 
 
