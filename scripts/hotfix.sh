@@ -8,6 +8,8 @@
 #   hotfix/4dd63858a1eb.../ and hotfix/8eb271b31629.../tools/android_native_sdk.py: 0.9.2's and 0.9.1's tool gave a mod
 #   with its own bridge to the old API (Sunrise Tweaks 0.2.0's compat.rs) starling_compat's traits of the same
 #   methods, and every call was ambiguous (Starling 8c9a5f38c58, 2026-12-10).
+#   hotfix/e8f7d1528fd3.../tools/android_native_sdk.py: 0.9.3's and 0.9.4's tool took the game's own game_tests for a
+#   test module and left it out, so every mixin in sunrise-gameplay's server code failed (Starling a627faea84a).
 set -euo pipefail
 
 fix="$(dirname "$0")/../hotfix/${BUILD:?}"

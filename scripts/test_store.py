@@ -433,6 +433,8 @@ class Plan(unittest.TestCase):
         maybe = {"mods": [], "failed": [{"job": store.job_of("a" * 64, "arm64-v8a"), "settled": False}]}
         self.assertEqual(len(store.plan(self.catalog, BUILD, ["arm64-v8a"], maybe, "26.3")), 1)
         for error, again in (("This mod has [native.mixin]: it needs the whole-game Compile.", 1),
+                             ("error[E0432]: unresolved import `server_side::game_tests`", 1),
+                             ("error[E0432]: unresolved import `server_side::other`", 0),
                              ("This mod uses the crate serde_json: it needs the whole-game Compile.", 1),
                              ("This mod uses the crate rand: it needs the whole-game Compile.", 1),
                              ("This mod uses the crate rand, which the game doesn't have: it needs the whole-game Compile.", 0)):

@@ -527,8 +527,11 @@ def build_row(build):
 # "uses the crate X:" and "chooses features of" were refusals of any crate but a few (before 2026-11-23): a crate the
 # game's Cargo.lock has, and a mod's own, are now built ("uses the crate X, which the game doesn't have" is for good).
 # "has [native.mixin…]" was a refusal of every mod with [native.*] rows (before 2026-11-24): a staged base builds them.
+# "unresolved import `server_side::game_tests`" was the tool leaving out a module of the game's (before 2026-12-30:
+# hotfix/e8f7d1528fd3.../).
 NOW_TAKEN = re.compile(r"uses the crate [\w-]+:|chooses features of|makes the game's crates build again|"
-                       r"The game's crates built again|has \[native\.")
+                       r"The game's crates built again|has \[native\.|"
+                       r"unresolved import `server_side::game_tests`")
 
 
 def port_digest(mod):
