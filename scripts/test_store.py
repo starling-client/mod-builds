@@ -221,6 +221,25 @@ class Publish(unittest.TestCase):
         self.assertEqual(store.entry(status, job, 7)["release"], home)
         self.assertNotIn("release", store.entry({**status, "release": "elsewhere"}, job, 7))
 
+    def test_a_library_built_again_is_told_as_it_is_now_and_its_old_answer_goes(self):
+        # Shoulder Surfing's row went back to the library before: every phone's download "came out damaged" (2026-12-31).
+        from unittest import mock
+        job = "a" * 32 + ".arm64-v8a"
+        old = {"state": "done", "job": job, "id": "x", "version": "1", "source": "a" * 64, "abi": "arm64-v8a",
+               "build": BUILD, "file": f"{job}.so", "library": "libx.so", "sha256": "1" * 64, "size": 5, "identity": "i"}
+        listed = [{"name": f"{job}.so", "id": 1, "size": 7, "digest": "sha256:" + "2" * 64}, {"name": f"{job}.json", "id": 2}]
+        for before in ({"mods": [{**old, "asset": 0, "sha256": "2" * 64, "size": 7}]}, {"mods": [{**old, "asset": 2}]}):
+            self.calls.clear()
+            put = []
+            with mock.patch.object(store, "release_assets", return_value=listed), \
+                    mock.patch.object(store, "build_row", return_value=None), mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}), \
+                    mock.patch.object(store, "index_now", return_value=before), \
+                    mock.patch.object(store, "fetch_json", return_value=old), \
+                    mock.patch.object(store, "put_index", side_effect=lambda tag, made, out, gh: put.append(made)):
+                store.write_index(BUILD, self.gh, self.dir / "answer")
+            self.assertEqual([(r["sha256"], r["size"]) for r in put[0]["mods"]], [("2" * 64, 7)])
+            self.assertIn(f"{job}.json", [a[3] for a, _ in self.calls if a[:2] == ("release", "delete-asset")])
+
     def test_a_catalogs_answers_go_into_the_index_not_up_as_files(self):
         # Hundreds of answer files from one catalog filled the 0.9.1 store (2026-12-10).
         builds = Builds()

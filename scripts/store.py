@@ -270,6 +270,9 @@ def publish(result, build, gh, out, ask=None, built=True, room=None, shards=0, i
             gh("release", "upload", home, str(so), "--clobber")
             if into_index:
                 rows.append(entry(status, job, 0))
+                # The answer of the library before: the index step after this one read it over the new row, and
+                # every phone's download of it "came out damaged" (Shoulder Surfing, 2026-12-31).
+                gh("release", "delete-asset", tag, f"{job}.json", "-y", check=False)
             else:
                 (out / f"{job}.json").write_text(json.dumps(status))
                 gh("release", "upload", tag, str(out / f"{job}.json"), "--clobber")
@@ -353,6 +356,7 @@ def index(build, listed, read, previous=None):
                 and f"{job}.json" not in names and f"{job}.so" not in names:
             failed.append(row)
             seen.add(job)
+    mods = [as_uploaded(row, names.get(f"{row['job']}.so") or {}) for row in mods]
     mods.sort(key=lambda row: row["job"])
     built = {row["id"] for row in mods}
     for mod, why in sorted(unplayable().items()):
@@ -360,6 +364,15 @@ def index(build, listed, read, previous=None):
             failed.append({"state": "failed", "job": f"unplayable-{mod}", "id": mod, "error": why,
                            "settled": True})
     return {"schema": SCHEMA, "build": build, "mods": mods, "failed": failed}
+
+
+def as_uploaded(row, library):
+    """`row` with the SHA-256 and size GitHub gives of its library: one built again since is the same mod for the
+    same game (its job says both), and the phone refuses it by the numbers of the one before."""
+    sha = str(library.get("digest") or "").removeprefix("sha256:")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha) or sha == row.get("sha256"):
+        return row
+    return {**row, "sha256": sha, "size": library["size"]}
 
 
 def unplayable():
@@ -506,9 +519,24 @@ def write_index(build, gh, out):
     tag = mods_tag(build)
     listed = release_assets(tag) + shard_assets(build, int((build_row(build) or {}).get("shards") or 0))
     previous = index_now(tag, listed)
-    made = index(build, listed, lambda name: fetch_json(download_url(tag, name)), previous)
+    answers = {}
+
+    def read(name):
+        answers[name] = fetch_json(download_url(tag, name))
+        return answers[name]
+
+    made = index(build, listed, read, previous)
     out.mkdir(parents=True, exist_ok=True)
     put_index(tag, made, out, gh)
+    # An answer that tells of the library before goes: the service puts it back from the index when a phone asks.
+    old = {row["job"]: row for row in (previous or {}).get("mods", [])}
+    there = {a["name"] for a in listed}
+    for row in made["mods"]:
+        name = f"{row['job']}.json"
+        told = answers.get(name) or old.get(row["job"]) or {}
+        if name in there and told.get("sha256", row["sha256"]) != row["sha256"]:
+            gh("release", "delete-asset", tag, name, "-y", check=False)
+            print(f"{row['job']}: its answer told of the library before, gone")
     print(f"{tag}: {len(made['mods'])} mods, {len(made['failed'])} failed")
     # Only once the index that holds them is up: GitHub keeps 1000 assets per release.
     gone = prunable(made, listed)
