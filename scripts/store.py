@@ -41,6 +41,9 @@ SCHEMA = 1
 STORE = "store"
 BUILDS = "builds.json"
 INDEX = "index.json"
+# The same index, put up just before INDEX. An upload takes the old file away first: one cut short on 2026-12-30 left
+# 0.9.4's store with no index, and the one made next from nothing would have lost 1700 libraries' rows.
+PREVIOUS = "index.previous.json"
 CATALOG = "https://horizon-rust.github.io/horizon-mods/index.json"
 # Sunrise's own catalog, which a game built on Sunrise lists beside Horizon's.
 # Each ABI the store builds for, and the Rust target its SDK slices are named after.
@@ -300,8 +303,7 @@ def rows_into_index(build, gh, out):
         tag = mods_tag(build)
         made = with_rows(index_now(tag), build, rows)
         out.mkdir(parents=True, exist_ok=True)
-        (out / INDEX).write_text(json.dumps(made, indent=1))
-        gh("release", "upload", tag, str(out / INDEX), "--clobber")
+        put_index(tag, made, out, gh)
         print(f"{tag}: {len(rows)} rows put in the index", flush=True)
     return put
 
@@ -398,7 +400,7 @@ def index_now(tag, listed=None):
     listed = release_assets(tag) if listed is None else listed
     asset = next((a for a in listed if a["name"] == INDEX), None)
     if asset is None:
-        return None
+        return previous_index(tag, listed)
     for wait in (2, 4, 8, None):
         try:
             # None: another run has deleted it and not put its own up yet.
@@ -417,7 +419,32 @@ def index_now(tag, listed=None):
         time.sleep(wait)
         asset = next((a for a in release_assets(tag) if a["name"] == INDEX), None)
     # Never None here: an index made from nothing loses the rows that have no answer files.
+    kept = previous_index(tag, release_assets(tag))
+    if kept is not None:
+        return kept
     sys.exit(f"{tag}: its index was there and is gone")
+
+
+def previous_index(tag, listed):
+    """mods-<build>/index.previous.json, for when INDEX's upload was cut short; None when neither was ever there.
+    Libraries with no answer beside them say there was an index: nothing goes on without it."""
+    asset = next((a for a in listed if a["name"] == PREVIOUS), None)
+    if asset is not None:
+        return json.loads(subprocess.run(
+            ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repo()}/releases/assets/{asset['id']}"],
+            check=True, capture_output=True,
+        ).stdout)
+    names = {a["name"] for a in listed}
+    if any(n.endswith(".so") and f"{n[:-3]}.json" not in names for n in names):
+        sys.exit(f"{tag}: it has libraries whose answers are pruned, and no index")
+    return None
+
+
+def put_index(tag, made, out, gh):
+    """`made` up as mods-<build>/index.json, with a copy up first: one of the two is always whole."""
+    for name in (PREVIOUS, INDEX):
+        (out / name).write_text(json.dumps(made, indent=1))
+        gh("release", "upload", tag, str(out / name), "--clobber")
 
 
 def release_assets(tag):
@@ -431,7 +458,8 @@ def release_assets(tag):
         check=True, capture_output=True,
     ).stdout
     return [{"name": a["name"], "id": a["id"], "created_at": a.get("created_at", "")}
-            for page in json.loads(pages) for a in page]
+            # "starter": an upload cut short. It has the name and no file.
+            for page in json.loads(pages) for a in page if a.get("state", "uploaded") == "uploaded"]
 
 
 # An answer the index holds goes after this long: a phone that asked for the job has read it by then (it waits on the
@@ -480,8 +508,7 @@ def write_index(build, gh, out):
     previous = index_now(tag, listed)
     made = index(build, listed, lambda name: fetch_json(download_url(tag, name)), previous)
     out.mkdir(parents=True, exist_ok=True)
-    (out / INDEX).write_text(json.dumps(made, indent=1))
-    gh("release", "upload", tag, str(out / INDEX), "--clobber")
+    put_index(tag, made, out, gh)
     print(f"{tag}: {len(made['mods'])} mods, {len(made['failed'])} failed")
     # Only once the index that holds them is up: GitHub keeps 1000 assets per release.
     gone = prunable(made, listed)

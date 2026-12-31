@@ -298,7 +298,7 @@ class IndexNow(unittest.TestCase):
                 mock.patch.object(store, "fetch_json", side_effect=AssertionError("cached link")), \
                 mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}):
             self.assertEqual(store.index_now("mods-x", listed), {"mods": [1]})
-            self.assertIsNone(store.index_now("mods-x", listed[:1]))
+            self.assertIsNone(store.index_now("mods-x", []))
         self.assertEqual(ran, [["gh", "api", "-H", "Accept: application/octet-stream",
                                 "repos/owner/repo/releases/assets/9"]])
 
@@ -319,9 +319,37 @@ class IndexNow(unittest.TestCase):
         a, b, c, d = reading([[], new])
         with a, b, c, d:
             self.assertEqual(store.index_now("mods-x", old), {"mods": [2]})
-        a, b, c, d = reading([[], [], []])
+        lone = [{"name": "a.so", "id": 5}]
+        a, b, c, d = reading([lone, lone, lone, lone])
         with a, b, c, d, self.assertRaises(SystemExit):
             store.index_now("mods-x", old)
+
+    def test_an_index_cut_short_is_read_from_its_copy_and_never_made_from_nothing(self):
+        # 0.9.4's upload died half way on 2026-12-30: an asset by the index's name, "starter", with no file.
+        from unittest import mock
+        page = [{"name": "index.json", "id": 9, "state": "starter"}, {"name": "a.so", "id": 5, "state": "uploaded"}]
+        copy = {"name": "index.previous.json", "id": 8, "state": "uploaded"}
+
+        def at(assets):
+            def run(args, **kwargs):
+                path = args[-1]
+                if path.endswith("/assets/8"):
+                    return mock.Mock(stdout=b'{"mods": [3]}')
+                self.assertNotIn("/assets/9", path)
+                return mock.Mock(stdout=store.json.dumps([assets] if "/assets?" in path else [{"id": 1}]).encode())
+            return mock.patch.object(store.subprocess, "run", side_effect=run)
+        with mock.patch.dict("os.environ", {"GH_REPO": "owner/repo"}):
+            with at(page + [copy]):
+                self.assertEqual(store.index_now("mods-x"), {"mods": [3]})
+            with at(page), self.assertRaises(SystemExit):
+                store.index_now("mods-x")
+
+    def test_the_copy_goes_up_before_the_index(self):
+        import tempfile
+        ran = []
+        with tempfile.TemporaryDirectory() as d:
+            store.put_index("mods-x", {"mods": []}, pathlib.Path(d), lambda *a: ran.append(pathlib.Path(a[3]).name))
+        self.assertEqual(ran, ["index.previous.json", "index.json"])
 
 
 class Index(unittest.TestCase):
