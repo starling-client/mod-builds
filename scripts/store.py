@@ -556,9 +556,10 @@ def build_row(build):
 # "has [native.mixin…]" was a refusal of every mod with [native.*] rows (before 2026-11-24): a staged base builds them.
 # "unresolved import `server_side::game_tests`" was the tool leaving out a module of the game's (before 2026-12-30:
 # hotfix/e8f7d1528fd3.../).
+# "unresolved import `sunrise_theme`" was the tool leaving out a crate the client only renames (the same hotfix).
 NOW_TAKEN = re.compile(r"uses the crate [\w-]+:|chooses features of|makes the game's crates build again|"
                        r"The game's crates built again|has \[native\.|"
-                       r"unresolved import `server_side::game_tests`")
+                       r"unresolved import `(?:server_side::game_tests|sunrise_theme)`")
 
 
 def port_digest(mod):

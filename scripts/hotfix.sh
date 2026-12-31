@@ -10,6 +10,8 @@
 #   methods, and every call was ambiguous (Starling 8c9a5f38c58, 2026-12-10).
 #   hotfix/e8f7d1528fd3.../tools/android_native_sdk.py: 0.9.3's and 0.9.4's tool took the game's own game_tests for a
 #   test module and left it out, so every mixin in sunrise-gameplay's server code failed (Starling a627faea84a).
+#   It also left out a crate the client only renames (`pub use sunrise_theme as theme;`), so every mixin in
+#   sunrise-client-gameplay failed (Starling f1a187f0847).
 set -euo pipefail
 
 fix="$(dirname "$0")/../hotfix/${BUILD:?}"
