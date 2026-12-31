@@ -221,6 +221,12 @@ class Publish(unittest.TestCase):
         self.assertEqual(store.entry(status, job, 7)["release"], home)
         self.assertNotIn("release", store.entry({**status, "release": "elsewhere"}, job, 7))
 
+    def test_an_error_says_where_it_is_in_the_mod(self):
+        said = ("error[E0308]: mismatched types\n   --> native-mods-build/x/src/game/a.rs:177:28\n    |\n"
+                "error: could not compile `smod-x` (lib) due to 1 previous error\nwarning: build failed\n")
+        self.assertEqual(mod_lib.error_lines(said), ["error[E0308]: mismatched types (src/game/a.rs:177:28)",
+                                                     "error: could not compile `smod-x` (lib) due to 1 previous error"])
+
     def test_a_library_built_again_is_told_as_it_is_now_and_its_old_answer_goes(self):
         # Shoulder Surfing's row went back to the library before: every phone's download "came out damaged" (2026-12-31).
         from unittest import mock

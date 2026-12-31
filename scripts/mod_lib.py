@@ -267,6 +267,18 @@ def check(manifest, cargo, folder, known=frozenset(), staged=False):
         raise Refused(f"{why}: it {WHOLE_GAME}")
 
 
+def error_lines(said_by):
+    """Cargo's error lines, each with where it is in the mod when rustc says so (`src/lib.rs:12:5`): the porter gives
+    them to the AI that wrote the mod, which can't mend "mismatched types" alone."""
+    lines, out = said_by.splitlines(), []
+    for i, line in enumerate(lines):
+        if not line.startswith("error"):
+            continue
+        place = next((m[1] for below in lines[i + 1:i + 4] if (m := re.match(r"\s*--> \S*?(src/\S+:\d+:\d+)$", below))), None)
+        out.append(f"{line} ({place})" if place else line)
+    return out
+
+
 def lock_crates(source):
     """The crates the game's Cargo.lock names: the ones a build here has without the network."""
     try:
@@ -412,7 +424,7 @@ def build_one(row, mods, source, result, build, profile):
             print(said_by[-4000:], flush=True)
             # Cargo's own error lines first: the game shows the answer's first line, and the end of the output
             # is Python's traceback around the failed command (a phone showed ")))", 2026-11-20).
-            errors = [line for line in said_by.splitlines() if line.startswith("error")]
+            errors = error_lines(said_by)
             error = "\n".join(errors[:6])[:600] if errors else \
                 (done.stderr or done.stdout or "The build failed.").strip()[-600:]
             return said(result, job, {**status, "state": "failed", "error": error,
