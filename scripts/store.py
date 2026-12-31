@@ -638,7 +638,19 @@ def fetch_planned(planned, into):
 # ---- the GitHub CLI --------------------------------------------------------------------------------
 
 
+# The waits before an upload is tried again: one HTTP 500 lost a whole catalog's publish (2026-12-31 UTC). Uploads are
+# made with --clobber, so one that did arrive is only replaced.
+UPLOAD_WAITS = (10, 30, 90)
+
+
 def run_gh(*args, check=True, quiet=False):
+    waits = UPLOAD_WAITS if args[:2] == ("release", "upload") and "--clobber" in args else ()
+    for wait in waits:
+        done = subprocess.run(["gh", *args], check=False, capture_output=quiet)
+        if done.returncode == 0:
+            return 0
+        print(f"upload of {pathlib.Path(args[3]).name} failed, again in {wait} s", flush=True)
+        time.sleep(wait)
     done = subprocess.run(["gh", *args], check=check, capture_output=quiet)
     return done.returncode
 

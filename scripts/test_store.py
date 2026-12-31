@@ -501,5 +501,20 @@ class Register(unittest.TestCase):
             store.register(None, BUILD, None, "quick", "arm64-v8a", "https://example.com/x.apk")
 
 
+class Uploads(unittest.TestCase):
+    def test_an_upload_github_refuses_is_tried_again_and_other_commands_are_not(self):
+        import subprocess
+        from unittest import mock
+        answers = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)]
+        with mock.patch.object(store.subprocess, "run", side_effect=answers) as run, \
+                mock.patch.object(store.time, "sleep") as sleep:
+            self.assertEqual(store.run_gh("release", "upload", "t", "a.so", "--clobber"), 0)
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+        bad = subprocess.CompletedProcess([], 1)
+        with mock.patch.object(store.subprocess, "run", return_value=bad) as run, mock.patch.object(store.time, "sleep"):
+            self.assertEqual(store.run_gh("release", "delete-asset", "t", "a", "-y", check=False), 1)
+        self.assertEqual(run.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
